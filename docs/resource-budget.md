@@ -56,3 +56,11 @@
 - `GITHUB_TOKEN` 仅由 Actions 自动注入环境，用于 `git push`（通过 `actions/checkout` 默认 credential 持久化）与 GitHub API，从不写入任何文件或日志；提交邮箱使用公开的 `github-actions[bot]@users.noreply.github.com`。
 - 评论与标题文本在写入 JSON 前做 HTML → 纯文本转换，前端渲染一律通过 `textContent` 或安全转义插入 DOM，防止存储型 XSS（HN 评论含任意 HTML/链接）。
 - Actions 日志只打印汇总计数、耗时、文章 ID 与错误码，不打印环境变量或 Token。
+
+## 6. GitHub Actions 实测耗时修正（2026-12-29 线上真实运行）
+
+在 GitHub 官方 `ubuntu-latest` runner（美东/美西机房）实测，访问 Firebase 延迟远低于本地代理网络：
+- `collect` job：核心 Python 采集+快照+40 篇评论+分析脚本仅耗时 **20 秒**（3,786 次 HTTP 请求全部 200、0 失败），提交与推送 2 秒，整个 job 活跃执行约 25 秒。
+- `daily` job：`npm ci` 2 秒，单测 <1 秒，宽列表采集+80 篇评论+分析+Algolia 缓存+Draw SVG 共 **62 秒**，整个 job 活跃执行约 75 秒。
+- `deploy` job：构建+一致性校验+Pages 部署完整链路约 **48–68 秒**。
+按每小时 1 次采集 + 每日 1 次日更 + 每次约 1 分钟 Pages 部署估算，每天累计 GitHub-hosted runner 占用约 **40–60 分钟**（公开仓库免费），Pages 部署频率约每小时 1 次，远低于平台任何限制。
