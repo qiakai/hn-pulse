@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="HN Pulse — 基于 Hacker News 真实历史快照与评论数据的开发者热点观察站" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23F97316'/%3E%3Cpath d='M5 17h5l3-8 5 14 3-6h6' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <title>HN Pulse — 开发者热点观察站</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <a class="brand" href="#/">
+            <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#F97316"/><path d="M5 17h5l3-8 5 14 3-6h6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            HN Pulse <span class="brand-sub">开发者热点观察站</span>
+          </a>
+          <div id="header-status" class="status-pill"><span class="status-dot"></span><span>状态检查中…</span></div>
+        </div>
+        <nav class="nav">
+          <a href="#/" data-route="home">首页看板</a>
+          <a href="#/categories" data-route="categories">技术领域</a>
+          <a href="#/about">口径与数据</a>
+          <a href="https://news.ycombinator.com" target="_blank" rel="noopener">Hacker News ↗</a>
+          <a href="https://github.com/qiakai/hn-pulse" target="_blank" rel="noopener">GitHub ↗</a>
+        </nav>
+      </div>
+    </header>
+    <main id="view" class="container" style="padding-top:8px"></main>
+    <div class="container" style="padding-top:0;padding-bottom:0">
+      <footer class="site-footer">
+        <span>HN Pulse · 数据来源：Hacker News Firebase API（实时与快照） / Algolia HN Search（历史相关补充） · 不使用 AI API</span>
+        <span>自动化托管：GitHub Actions + GitHub Pages · 静态 SVG 快照：x-cmd Draw</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "categories": [
+    {
+      "id": "ai-llm",
+      "name": "AI / LLM",
+      "description": "大模型、生成式 AI、机器学习模型与推理技术（与 AI Agent 区分：命中本类不代表命中 Agent）",
+      "keywords": ["llm", "llms", "gpt", "gpt-4", "gpt-5", "chatgpt", "openai", "anthropic", "claude", "gemini", "deepseek", "qwen", "llama", "mistral", "machine learning", "neural network", "neural networks", "transformer", "transformers", "fine-tuning", "fine tuning", "inference", "embedding", "embeddings", "prompt engineering", "diffusion", "pytorch", "huggingface", "ollama"],
+      "patterns": [
+        {"pattern": "\\bai\\b", "label": "AI"},
+        {"pattern": "\\brag\\b", "label": "RAG"},
+        {"pattern": "\\bllm(s)?\\b", "label": "LLM"}
+      ]
+    },
+    {
+      "id": "ai-agent",
+      "name": "AI Agent",
+      "description": "智能体、多智能体、Agentic 工作流与编码智能体（仅出现 AI 不会命中本类）",
+      "keywords": ["ai agent", "ai agents", "agentic", "multi-agent", "multi agent", "coding agent", "coding agents", "autonomous agent", "autonomous agents", "llm agent", "llm agents", "claude code", "claude agents", "openai codex", "model context protocol", "agent harness", "agent framework", "agent frameworks", "agentic workflow"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])agents?(?![a-z0-9])", "label": "agent(s)"},
+        {"pattern": "(?<![a-z0-9])mcp server(s)?(?![a-z0-9])", "label": "MCP server"}
+      ]
+    },
+    {
+      "id": "programming-languages",
+      "name": "Programming Languages",
+      "description": "编程语言设计、编译器前端、类型系统、语法与通用语言讨论（可与具体语言分类并存）",
+      "keywords": ["programming language", "programming languages", "type system", "type systems", "type inference", "compiler", "compilers", "static typing", "dynamic typing", "borrow checker", "parser", "grammar", "llvm", "garbage collection"],
+      "patterns": [
+        {"pattern": "\\blanguage (design|feature|syntax|server)s?\\b", "label": "language design/syntax"}
+      ]
+    },
+    {
+      "id": "rust",
+      "name": "Rust",
+      "description": "Rust 语言及其生态、编译器、crates 与异步运行时",
+      "keywords": ["rust", "rustlang", "cargo", "tokio", "crates.io", "rustc", "rustacean"],
+      "patterns": []
+    },
+    {
+      "id": "go",
+      "name": "Go",
+      "description": "Go 语言（Golang）及其生态；避免单独匹配英文常用词 go",
+      "keywords": ["golang", "goroutine", "goroutines", "go language", "go compiler", "go runtime", "go module", "go modules", "go standard library", "go 1."],
+      "patterns": [
+        {"pattern": "\\b(?:in|using|written in|built with|with)\\s+go\\b", "label": "in/using Go"},
+        {"pattern": "\\bgo\\s+(?:1\\.[0-9]+|vs\\.?\\s*rust|is\\s+(?:fast|simple|boring))\\b", "label": "Go <context>"}
+      ]
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "description": "Python 语言、解释器与包生态",
+      "keywords": ["python", "pythonic", "cpython", "pypi", "django", "flask", "fastapi", "pydantic", "uv package", "pep 8"],
+      "patterns": []
+    },
+    {
+      "id": "javascript-typescript",
+      "name": "JavaScript / TypeScript",
+      "description": "JavaScript、TypeScript、Node.js 与前端框架生态",
+      "keywords": ["javascript", "typescript", "nodejs", "node.js", "deno", "deno runtime", "ecmascript", "npm package", "npm registry", "react", "reactjs", "vue.js", "vuejs", "svelte", "next.js", "nextjs", "bun.sh"],
+      "patterns": []
+    },
+    {
+      "id": "linux",
+      "name": "Linux",
+      "description": "Linux 内核与发行版、系统工具、桌面与窗口系统",
+      "keywords": ["linux", "kernel", "ubuntu", "debian", "fedora", "nixos", "arch linux", "systemd", "wayland", "x11", "gnu/linux", "linux mint", "linux kernel", "alpine linux"],
+      "patterns": [
+        {"pattern": "\\bebpf\\b", "label": "eBPF"}
+      ]
+    },
+    {
+      "id": "open-source",
+      "name": "Open Source",
+      "description": "开源软件、许可证、开源社区与基金会",
+      "keywords": ["open source", "open-source", "opensource", "foss", "free software", "mit license", "apache license", "gnu gpl", "gplv3", "agpl", "open source software", "github repo", "mozilla foundation"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])oss(?![a-z0-9])", "label": "OSS"}
+      ]
+    },
+    {
+      "id": "developer-tools",
+      "name": "Developer Tools",
+      "description": "编辑器、IDE、版本控制、终端、CLI 工具、调试与性能分析工具",
+      "keywords": ["developer tools", "devtools", "ide", "vscode", "vs code", "neovim", "vim", "emacs", "git", "github", "gitlab", "command-line", "cli tool", "cli tools", "terminal", "debugger", "linter", "profiler", "regex", "shell script", "bash", "zsh", "git diff"],
+      "patterns": [
+        {"pattern": "\\bci/cd\\b", "label": "CI/CD"}
+      ]
+    },
+    {
+      "id": "cybersecurity",
+      "name": "Cybersecurity",
+      "description": "漏洞、恶意软件、入侵、密码学与供应链安全",
+      "keywords": ["security", "vulnerability", "vulnerabilities", "malware", "ransomware", "phishing", "exploit", "zero-day", "zero day", "data breach", "encryption", "cryptography", "backdoor", "sql injection", "supply chain attack", "firewall", "sandbox escape", "security vulnerability"],
+      "patterns": [
+        {"pattern": "\\bcve-\\d{4}-\\d+\\b", "label": "CVE"},
+        {"pattern": "(?<![a-z0-9])(rce|xss|csrf)(?![a-z0-9])", "label": "RCE/XSS/CSRF"}
+      ]
+    },
+    {
+      "id": "databases",
+      "name": "Databases",
+      "description": "数据库、存储引擎、索引与查询引擎",
+      "keywords": ["database", "databases", "postgresql", "postgres", "mysql", "sqlite", "redis", "mongodb", "clickhouse", "duckdb", "mariadb", "nosql", "elasticsearch", "rocksdb", "database index"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])sql(?![a-z0-9])", "label": "SQL"}
+      ]
+    },
+    {
+      "id": "cloud-infrastructure",
+      "name": "Cloud / Infrastructure",
+      "description": "云计算、容器编排、基础设施即代码与运维架构",
+      "keywords": ["cloud", "aws", "azure", "gcp", "google cloud", "kubernetes", "docker", "container", "containers", "terraform", "ansible", "devops", "serverless", "cloudflare", "microservices", "infrastructure", "observability"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])k8s(?![a-z0-9])", "label": "k8s"},
+        {"pattern": "(?<![a-z0-9])vpc(?![a-z0-9])", "label": "VPC"}
+      ]
+    },
+    {
+      "id": "startup-saas",
+      "name": "Startup / SaaS",
+      "description": "创业公司、SaaS 商业模式、融资与独立开发",
+      "keywords": ["startup", "startups", "y combinator", "saas", "founder", "founders", "cofounder", "co-founder", "venture capital", "seed round", "series a", "indie hacker", "indiehackers", "bootstrapped", "acquired", "acquisition"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])yc\\s+(?:batch|company|startup)s?(?![a-z0-9])", "label": "YC batch/company"}
+      ]
+    },
+    {
+      "id": "hardware",
+      "name": "Hardware",
+      "description": "芯片、CPU/GPU、FPGA、嵌入式硬件与半导体",
+      "keywords": ["hardware", "cpu", "gpu", "fpga", "riscv", "microcontroller", "arduino", "raspberry pi", "pcb", "verilog", "asic", "semiconductor", "nvidia", "apple silicon", "nvme", "chip design", "ssd"],
+      "patterns": [
+        {"pattern": "\\barm\\s+(?:chip|cpu|core|processor|architecture)\\b", "label": "ARM chip/core"},
+        {"pattern": "(?<![a-z0-9])cpus?(?![a-z0-9])", "label": "CPU"},
+        {"pattern": "(?<![a-z0-9])gpus?(?![a-z0-9])", "label": "GPU"}
+      ]
+    },
+    {
+      "id": "web-development",
+      "name": "Web Development",
+      "description": "Web 前端、浏览器、HTTP、CSS、WebAssembly 与 Web 框架",
+      "keywords": ["web development", "frontend", "front-end", "backend", "back-end", "css", "html", "svg", "webassembly", "wasm", "http/3", "websocket", "websockets", "browser", "browsers", "chrome", "firefox", "safari", "tailwind", "tailwindcss", "graphql", "rest api", "web api"],
+      "patterns": [
+        {"pattern": "(?<![a-z0-9])http\\b", "label": "HTTP"}
+      ]
+    }
+  ],
+  "other": {
+    "id": "other",
+    "name": "Other",
+    "description": "未命中以上可靠关键词规则的文章"
+  }
+}

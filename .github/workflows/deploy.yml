@@ -1,0 +1,106 @@
+name: deploy
+
+on:
+  workflow_run:
+    workflows: ["collect", "daily"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - 'public/.nojekyll'
+      - 'pipeline/**'
+      - 'config/**'
+      - 'tests/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build site from committed real data
+        run: npm run build
+
+      - name: Verify build output and chart-leaderboard data consistency
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          dist = Path('dist')
+          assert (dist / 'index.html').is_file(), 'dist/index.html missing'
+          dash = json.loads((dist / 'data/dashboard.json').read_text(encoding='utf-8'))
+          idx = json.loads((dist / 'data/stories-index.json').read_text(encoding='utf-8'))
+          assert dash['schema_version'] == 1
+          idx_by_id = {s['id']: s for s in idx['stories']}
+          for pt in dash['scatter_points']:
+              row = idx_by_id[pt['id']]
+              assert row['points'] == pt['points'] and row['comments'] == pt['comments'], 'scatter/index mismatch'
+          for cat in dash['category_stats']:
+              sub = [s for s in idx['stories'] if cat['id'] in s['categories']]
+              assert len(sub) == cat['story_count'], f"category count mismatch for {cat['id']}"
+          for dm in dash['draw_manifest']:
+              assert (dist / dm['file']).is_file(), f"missing Draw SVG {dm['file']}"
+          detail_count = len(list((dist / 'data/stories').glob('*.json')))
+          assert detail_count > 0, 'no story detail bundles'
+          print(f"Verified dist data: {len(idx['stories'])} active stories, {len(dash['draw_manifest'])} Draw SVGs, {detail_count} detail bundles")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

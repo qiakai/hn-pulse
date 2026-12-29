@@ -1,0 +1,57 @@
+name: collect
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      min_snapshot_interval:
+        description: '最小快照间隔秒数（调小可用于紧邻的手动验证采集）'
+        required: false
+        default: '900'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hn-pulse-data
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run hourly HN collection and analysis
+        run: |
+          python -m pipeline.hn_pulse.cli collect --min-snapshot-interval "${{ github.event_name == 'workflow_dispatch' && inputs.min_snapshot_interval || '900' }}"
+
+      - name: Commit and push collected data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "No data changes; skipping commit."
+            exit 0
+          fi
+          git commit -m "data: hourly snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin main; then
+              exit 0
+            fi
+            echo "push attempt $i failed, retrying after rebase..."
+            sleep 5
+          done
+          echo "failed to push data after retries"
+          exit 1

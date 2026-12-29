@@ -1,0 +1,22 @@
+{
+  "name": "hn-pulse",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "export-data": "python3 -m pipeline.hn_pulse.cli export-only",
+    "dev": "npm run export-data && vite",
+    "build": "npm run export-data && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:py": "python3 -m unittest discover -s tests -v"
+  },
+  "dependencies": {
+    "echarts": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@x-cmd/draw": "^0.4.3",
+    "typescript": "^5.9.2",
+    "vite": "^6.1.0"
+  }
+}
