@@ -97,10 +97,13 @@ def build_resource_report(data_store: DataRepoStore, main_repo_dir: Path, github
             else:
                 comm_day_bytes[dk] = comm_day_bytes.get(dk, 0) + p.stat().st_size
 
-    observed_days = sorted(set(snap_day_bytes.keys()) | set(comm_day_bytes.keys()))
-    n_days = max(len(observed_days), 1)
+    # Daily ingest rate denominator: actual collection days (days with snapshot shards).
+    # Migrated legacy comment shards carry story-creation dates (pre-migration backfill) and are listed separately.
+    active_days = sorted(snap_day_bytes.keys())
+    legacy_backfill_dates = sorted(d for d in comm_day_bytes.keys() if d not in snap_day_bytes)
+    n_days = max(len(active_days), 1)
     avg_snap_bytes_per_day = sum(snap_day_bytes.values()) / n_days
-    avg_comm_bytes_per_day = sum(comm_day_bytes.values()) / n_days
+    avg_comm_bytes_per_day = sum(comm_day_bytes.get(d, 0) for d in active_days) / n_days
     avg_raw_ingest_bytes_per_day = avg_snap_bytes_per_day + avg_comm_bytes_per_day
 
     # Steady-state working tree model: long-term small metadata grows linearly; comments cap at 30d, snapshots at 180d.
@@ -188,8 +191,9 @@ def build_resource_report(data_store: DataRepoStore, main_repo_dir: Path, github
             "github_reported_size_kb": (github_repo_sizes_kb or {}).get("hn-pulse-data"),
         },
         "growth_observed": {
-            "sample_days": observed_days,
-            "sample_note": "样本来自已入库的原始快照与评论分片实际文件大小；不足整天的日期如实纳入并注明",
+            "sample_days": active_days,
+            "legacy_backfill_comment_dates_not_used_in_daily_rate": legacy_backfill_dates,
+            "sample_note": "日均增量速率只按有快照分片的真实采集日计算；迁移回填的旧日期评论分片不计入每日新增速率",
             "snapshot_daily_bytes": snap_day_bytes,
             "comment_daily_bytes": comm_day_bytes,
             "avg_daily_snapshot_bytes": round(avg_snap_bytes_per_day, 1),
