@@ -229,6 +229,13 @@ export async function renderStoryView(root: HTMLElement, storyId: number): Promi
       relatedExtSlot.innerHTML = relatedExternalHtml(entry.related_external || []);
     } catch (e) {
       body.innerHTML = `<div class="warn">${esc(historyErrorText(e))}<div style="margin-top:8px" class="card-actions"><button class="btn" id="retry-history-btn">重试历史曲线</button><span class="muted small">上方当前 Points/Comments 来自主仓库最新数据，不受影响。</span></div></div>`;
+      if (!current) {
+        headerSlot.innerHTML = `<div class="warn">未找到文章 <code>#${storyId}</code> 的当前或历史记录（可能从未被 HN Pulse 追踪，或文章 ID 有误）。${esc(historyErrorText(e))}</div>
+          <div class="card-actions"><a class="btn btn-link" href="https://news.ycombinator.com/item?id=${storyId}" target="_blank" rel="noopener">在 HN 官方查看该 ID ↗</a><a class="btn btn-link" href="#/history">去历史数据页按日期浏览 →</a></div>`;
+        kpiSlot.innerHTML = '';
+        growthSlot.innerHTML = `<div class="note">无历史窗口数据可计算。</div>`;
+        extraNote.textContent = '';
+      }
       document.getElementById('retry-history-btn')?.addEventListener('click', loadHistoryCurves);
       relatedExtSlot.innerHTML = `<div class="note">历史仓库读取失败，外部历史相关搜索暂不可用；站内相关文章仍正常展示。</div>`;
     }
