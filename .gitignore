@@ -9,3 +9,9 @@ __pycache__/
 .DS_Store
 *.log
 data/**/*.tmp.*
+# Legacy raw history paths moved to qiakai/hn-pulse-data (prevent accidental re-commit into main repo)
+data/stories/
+data/snapshots/
+data/comments/
+data/analytics/
+data/_local_data_repo/

@@ -254,7 +254,7 @@ export async function renderStoryView(root: HTMLElement, storyId: number): Promi
         return;
       }
 
-      sub.textContent = `已按评论 ID 去重合并 ${b.fetched_count} 条节点 · 加载评论分片日期 ${b.comment_dates_loaded.join('、')}（共记录 ${b.comment_dates_available.length} 天）· 原文保留 ${res.retention_days} 天 · 最近抓取 ${esc(fmtDateTime(b.updated_at))} UTC`;
+      sub.textContent = `已按评论 ID 去重合并 ${b.fetched_count} 条节点 · 加载评论分片日期 ${b.comment_dates_loaded.join('、')}（共记录 ${b.comment_dates_available.length} 天）· 原文保留 ${res.retention_days} 天 · 最近抓取 ${esc(fmtDateTime(b.updated_at))}`;
       body.innerHTML = `
         <div class="comment-toolbar">
           <div class="small muted">抓取状态：${esc(b.status)} · 覆盖率：${b.coverage_ratio !== null ? fmtDec(b.coverage_ratio * 100, 1) + '%' : '—（失败或未知时不计 0）'} · HN descendants：${b.story_descendants !== null ? fmtNum(b.story_descendants) : '—'}</div>

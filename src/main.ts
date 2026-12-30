@@ -26,7 +26,8 @@ function renderAboutView(root: HTMLElement, dashMetaHtml: string): void {
         <tr><th>Points 与 Comments</th><td><code>score</code> 为 Points；<code>descendants</code> 为整棵评论树总条数（不等于一级评论数，也不等于独立评论人数）；一级评论数取 <code>len(kids)</code>。</td></tr>
         <tr><th>评论抓取边界</th><td>按 BFS 递归抓取重点讨论文章的评论：默认单篇最多 100 条、最大深度 4 层、单篇时间预算 45 秒；保留评论 ID、作者、纯文本内容、发布时间、父评论 ID、子评论 ID、是否删除、是否隐藏/失效（dead）、深度。超出上限如实标记截断。HN 官方不公开评论 score，故不显示评论赞数。</td></tr>
         <tr><th>Algolia HN Search</th><td>仅按需用于文章详情页的“历史相关搜索”补充；其 Points/Comments 为索引时点数值。官方限流为单 IP 10,000 次/小时。实时分数与增长一律使用 Firebase。</td></tr>
-        <tr><th>历史快照</th><td>每个快照点存储 <code>[collected_at, score, descendants, kids_count]</code>，按采集日分片保存。同一秒重复运行幂等覆盖同一槽位，距上一条快照不足最小间隔（默认 15 分钟）不重复追加；快照保留最近 120 天滚动原始分片。</td></tr>
+        <tr><th>历史快照</th><td>每个快照点存储 <code>[collected_at, score, descendants, kids_count]</code>，存于独立数据仓库 <a href="https://github.com/qiakai/hn-pulse-data" target="_blank" rel="noopener">hn-pulse-data</a> 的 <code>snapshots/YYYY/MM/DD.json</code>。同一秒幂等覆盖同一槽位，距上一条快照不足最小间隔不重复追加；快照保留 180 天，主仓库只保留最近 7 天临时副本。</td></tr>
+        <tr><th>双仓生命周期</th><td>文章基础信息、每日统计与文章索引在数据仓库长期保留（按年/月分片，索引在 <code>manifest/</code> 按月拆分）；评论原文在数据仓库按评论 ID 全局去重、只存新增，保留 30 天后清理原文但永久保留覆盖率与数量统计；每日排行榜在数据仓库保留 180 天；每小时排行榜在主仓库保留 7 天。前端通过 HistoryDataProvider 按需读取数据仓库，首页只加载主仓库轻量最新数据。</td></tr>
       </table>
     </section>
 
