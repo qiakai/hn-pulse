@@ -72,33 +72,41 @@ def build_resource_report(data_store: DataRepoStore, main_repo_dir: Path, github
         type_files[sub] = n
         data_files_bytes += b
 
-    # Measure per-day incremental storage (daily files written per date)
-    for sub in ("snapshots", "comments", "daily", "rankings"):
+    # Measure per-day snapshot and comment raw shard sizes keyed by full YYYY-MM-DD derived from YYYY/MM/DD path
+    snap_day_bytes: dict[str, int] = {}
+    snap_day_counts: dict[str, int] = {}
+    comm_day_bytes: dict[str, int] = {}
+
+    def _day_key(p: Path) -> str | None:
+        y, m, dd = p.parent.parent.name, p.parent.name, p.stem
+        if len(y) == 4 and len(m) == 2 and len(dd) == 2 and y.isdigit() and m.isdigit() and dd.isdigit():
+            return f"{y}-{m}-{dd}"
+        return None
+
+    for sub in ("snapshots", "comments"):
         subdir = root / sub
         if not subdir.exists():
             continue
         for p in subdir.rglob("*.json"):
-            date_bytes[p.stem] = date_bytes.get(p.stem, 0) + p.stat().st_size
-            date_counts[p.stem] = date_counts.get(p.stem, 0) + 1
+            dk = _day_key(p)
+            if not dk:
+                continue
+            if sub == "snapshots":
+                snap_day_bytes[dk] = snap_day_bytes.get(dk, 0) + p.stat().st_size
+                snap_day_counts[dk] = snap_day_counts.get(dk, 0) + 1
+            else:
+                comm_day_bytes[dk] = comm_day_bytes.get(dk, 0) + p.stat().st_size
 
-    daily_new_bytes_samples = []
-    for d_str in sorted(date_bytes.keys()):
-        if len(d_str) == 10 and d_str.count("-") == 2:
-            daily_new_bytes_samples.append((d_str, date_bytes[d_str], date_counts[d_str]))
-    # Exclude today if today is partial? Keep all observed days and report sample dates explicitly for honesty.
-    avg_daily_bytes = sum(x[1] for x in daily_new_bytes_samples) / len(daily_new_bytes_samples) if daily_new_bytes_samples else 0
-    avg_daily_files = sum(x[2] for x in daily_new_bytes_samples) / len(daily_new_bytes_samples) if daily_new_bytes_samples else 0
+    observed_days = sorted(set(snap_day_bytes.keys()) | set(comm_day_bytes.keys()))
+    n_days = max(len(observed_days), 1)
+    avg_snap_bytes_per_day = sum(snap_day_bytes.values()) / n_days
+    avg_comm_bytes_per_day = sum(comm_day_bytes.values()) / n_days
+    avg_raw_ingest_bytes_per_day = avg_snap_bytes_per_day + avg_comm_bytes_per_day
 
-    # Raw comment / snapshot daily ingest rate (more accurate for git cumulative object growth than total folder size)
-    raw_daily_ingest_bytes = 0
-    raw_days = set()
-    for sub in ("snapshots", "comments"):
-        subdir = root / sub
-        if subdir.exists():
-            for p in subdir.rglob("*.json"):
-                raw_days.add(p.stem)
-                raw_daily_ingest_bytes += p.stat().st_size
-    avg_raw_ingest_bytes_per_day = raw_daily_ingest_bytes / max(len(raw_days), 1)
+    # Steady-state working tree model: long-term small metadata grows linearly; comments cap at 30d, snapshots at 180d.
+    current_long_term_small = type_bytes.get("articles", 0) + type_bytes.get("daily", 0) + type_bytes.get("comment-stats", 0) + type_bytes.get("manifest", 0)
+    current_rollup_bytes = type_bytes.get("article-history", 0)
+    daily_long_term_est = max(current_long_term_small * 0.2, 20000)  # conservative daily metadata+index growth floor
 
     # Main repo metrics (exclude .data-repo which is gitignored child checkout)
     main_repo_dir = Path(main_repo_dir)
@@ -135,10 +143,17 @@ def build_resource_report(data_store: DataRepoStore, main_repo_dir: Path, github
     horizons = {}
     for months in policy["growth_projection"]["horizons_months"]:
         days = months * 30
+        steady_working = (
+            current_rollup_bytes * (1 + min(days, 180) / 180.0)
+            + daily_long_term_est * days
+            + avg_comm_bytes_per_day * min(days, int(policy["comments"]["retention_days"]))
+            + avg_snap_bytes_per_day * min(days, int(policy["snapshots"]["retention_days"]))
+        )
         horizons[f"{months}m"] = {
             "days": days,
-            "data_working_files_bytes_est": int(data_files_bytes + avg_daily_bytes * days * 0.5),
-            "note": "工作区受 30 天评论与 180 天快照滚动上限约束，长期趋于稳态而非线性无限增长",
+            "data_working_steady_state_bytes_est": int(steady_working),
+            "data_working_uncleaned_upper_bound_bytes_est": int(data_files_bytes + avg_raw_ingest_bytes_per_day * days),
+            "note": "工作区按评论 30 天、快照 180 天滚动上限建模为趋稳态；上限模型为不清理时的线性上界",
             "git_history_objects_bytes_est": int(git_data["history_objects_bytes_estimate"] + avg_raw_ingest_bytes_per_day * days),
         }
 
@@ -173,8 +188,12 @@ def build_resource_report(data_store: DataRepoStore, main_repo_dir: Path, github
             "github_reported_size_kb": (github_repo_sizes_kb or {}).get("hn-pulse-data"),
         },
         "growth_observed": {
-            "sample_days": [x[0] for x in daily_new_bytes_samples],
-            "daily_bytes_per_day_sample": [{"date": d, "bytes": b, "files": c} for d, b, c in daily_new_bytes_samples],
+            "sample_days": observed_days,
+            "sample_note": "样本来自已入库的原始快照与评论分片实际文件大小；不足整天的日期如实纳入并注明",
+            "snapshot_daily_bytes": snap_day_bytes,
+            "comment_daily_bytes": comm_day_bytes,
+            "avg_daily_snapshot_bytes": round(avg_snap_bytes_per_day, 1),
+            "avg_daily_comment_bytes": round(avg_comm_bytes_per_day, 1),
             "avg_daily_snapshot_and_comment_ingest_bytes": round(avg_raw_ingest_bytes_per_day, 1),
             "projections": horizons,
         },
