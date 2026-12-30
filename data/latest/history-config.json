@@ -1,1 +1,1 @@
-{"schema_version":1,"base_url":"https://raw.githubusercontent.com/qiakai/hn-pulse-data/main","repo":"qiakai/hn-pulse-data","branch":"main","manifest_path":"manifest/index.json","retention_days":{"comments":30,"snapshots":180,"daily_rankings":180},"generated_at":1798633635}
+{"schema_version":1,"base_url":"https://raw.githubusercontent.com/qiakai/hn-pulse-data/main","repo":"qiakai/hn-pulse-data","branch":"main","manifest_path":"manifest/index.json","retention_days":{"comments":30,"snapshots":180,"daily_rankings":180},"generated_at":1798652514}
