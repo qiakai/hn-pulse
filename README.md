@@ -13,6 +13,7 @@ HN Pulse 是一个自动运行的开发者热点观察站，基于 **Hacker News
   - 初版技术调研与架构：`docs/architecture.md`
   - 数据存储改造审查与迁移方案：`docs/storage-audit-and-migration-plan.md`
   - 免费额度与资源预算：`docs/resource-budget.md`
+  - **数据存储架构改造报告（含实测迁移/性能/体积/增长估算）**：`docs/storage-refactor-report.md`
 
 ## 双仓数据架构与生命周期
 
