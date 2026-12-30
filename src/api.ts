@@ -1,4 +1,5 @@
-import type { Dashboard, StoriesIndex, StoryDetailBundle } from './types';
+import type { Dashboard, StoriesIndex } from './types';
+import { RawGitHubHistoryProvider, type HistoryDataProvider } from './history-provider';
 
 const DATA_BASE = `${import.meta.env.BASE_URL}data`;
 
@@ -12,7 +13,16 @@ async function fetchJson<T>(url: string): Promise<T> {
 
 let dashPromise: Promise<Dashboard> | null = null;
 let indexPromise: Promise<StoriesIndex> | null = null;
-const detailCache = new Map<number, Promise<StoryDetailBundle>>();
+let historyProviderPromise: Promise<HistoryDataProvider> | null = null;
+
+export interface PublicHistoryConfig {
+  base_url: string;
+  repo: string;
+  branch: string;
+  manifest_path: string;
+  retention_days: Record<string, number>;
+  generated_at: number;
+}
 
 export function loadDashboard(): Promise<Dashboard> {
   if (!dashPromise) {
@@ -34,16 +44,21 @@ export function loadStoriesIndex(): Promise<StoriesIndex> {
   return indexPromise;
 }
 
-export function loadStoryDetail(id: number): Promise<StoryDetailBundle> {
-  let p = detailCache.get(id);
-  if (!p) {
-    p = fetchJson<StoryDetailBundle>(`${DATA_BASE}/stories/${id}.json`).catch((e) => {
-      detailCache.delete(id);
+export function getHistoryProvider(): Promise<HistoryDataProvider> {
+  if (!historyProviderPromise) {
+    historyProviderPromise = fetchJson<PublicHistoryConfig>(`${DATA_BASE}/history-config.json`).then((cfg) => {
+      return new RawGitHubHistoryProvider({
+        baseUrl: cfg.base_url,
+        manifestPath: cfg.manifest_path || 'manifest/index.json',
+        maxCommentDatesPerStory: 4,
+        schemaVersion: 2,
+      });
+    }).catch((e) => {
+      historyProviderPromise = null;
       throw e;
     });
-    detailCache.set(id, p);
   }
-  return p;
+  return historyProviderPromise;
 }
 
 export function drawSvgUrl(file: string): string {

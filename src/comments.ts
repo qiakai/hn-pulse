@@ -47,6 +47,18 @@ export function renderCommentTree(
       rootKids.push(c.id);
     }
   }
+  // Orphan comments whose parent was not loaded (e.g. outside loaded date window or expired) are placed at top level
+  // with their true L-depth badge preserved so no fetched comment is silently dropped.
+  const hasLoadedParent = new Set<number>();
+  for (const c of bundle.comments) {
+    if (byId.has(c.parent)) hasLoadedParent.add(c.id);
+  }
+  for (const c of bundle.comments) {
+    if (!hasLoadedParent.has(c.id) && !rootSet.has(c.id)) {
+      rootSet.add(c.id);
+      rootKids.push(c.id);
+    }
+  }
 
   const childrenFor = (node: CommentNode): CommentNode[] => {
     const base: number[] = [];

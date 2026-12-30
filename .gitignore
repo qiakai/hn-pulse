@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/data/
+.data-repo/
 __pycache__/
 *.pyc
 .pytest_cache/

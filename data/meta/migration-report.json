@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "verified_at": 1798632197,
+  "all_passed": true,
+  "checks": {
+    "article_id_sets_equal": true,
+    "article_count_equal": true,
+    "snapshot_story_id_sets_equal": true,
+    "snapshot_point_count_equal": true,
+    "snapshot_ranges_equal": true,
+    "comment_ids_exact_set_equal": true,
+    "comment_unique_id_count_equal": true,
+    "comment_storage_no_duplicate_ids": true,
+    "manifest_consistent": true,
+    "articles_zero_duplicates_in_shards": true
+  },
+  "article_count_pre": 1506,
+  "article_count_post": 1506,
+  "snapshot_points_pre": 3971,
+  "snapshot_points_post": 3971,
+  "comment_unique_ids_pre": 11126,
+  "comment_unique_ids_post": 11126,
+  "legacy_raw_comment_entries": 11205,
+  "cross_shard_duplicate_entries_removed": 79,
+  "snapshot_date_range_pre": [
+    "2026-12-29",
+    "2026-12-30"
+  ],
+  "snapshot_date_range_post": [
+    "2026-12-29",
+    "2026-12-30"
+  ],
+  "legacy_json_files_count": 29,
+  "legacy_json_total_bytes": 7961557,
+  "data_repo_indexed_files": 89
+}

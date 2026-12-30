@@ -1,14 +1,14 @@
 import datetime as dt
 import logging
-import math
 import shutil
 import time
 import urllib.parse
 from pathlib import Path
 
-from .algolia import RelatedHistoryClient, STOPWORDS
+from .algolia import RelatedHistoryClient
 from .categories import CategoryMatcher
-from .config import ROOT, load_category_config, load_collector_config
+from .config import ROOT, load_collector_config, load_data_policy
+from .data_repo import DataRepoStore
 from .draw_charts import generate_draw_charts
 from .metrics import compute_story_metrics, is_high_discussion
 from .storage import Store, atomic_write_json, read_json, shift_date_str, utc_date_str
@@ -16,9 +16,10 @@ from .storage import Store, atomic_write_json, read_json, shift_date_str, utc_da
 logger = logging.getLogger(__name__)
 
 PUBLIC_DATA_DIR = ROOT / "public" / "data"
+MAIN_LATEST_DIR = ROOT / "data" / "latest"
 
 
-def _domain_of(url: str | None, sid: int) -> str:
+def _domain_of(url: str | None) -> str:
     if not url:
         return "news.ycombinator.com"
     try:
@@ -26,13 +27,14 @@ def _domain_of(url: str | None, sid: int) -> str:
         host = (p.netloc or p.path.split("/")[0]).lower()
         if host.startswith("www."):
             host = host[4:]
-        return host or f"news.ycombinator.com"
+        return host or "news.ycombinator.com"
     except Exception:
         return "news.ycombinator.com"
 
 
 def _title_tokens(title: str) -> set[str]:
     import re
+    from .algolia import STOPWORDS
     out = set()
     for w in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]{3,}", title or ""):
         wl = w.lower().strip(".-")
@@ -44,16 +46,16 @@ def _title_tokens(title: str) -> set[str]:
 def _make_entry(st: dict, m: dict | None, top_rank_map: dict[int, int], matcher: CategoryMatcher) -> dict:
     sid = int(st["id"])
     cats = st.get("categories") or ["other"]
-    points = m["points"] if m else int(st.get("score") or 0)
-    comments = m["comments"] if m else int(st.get("descendants") or 0)
-    kids_count = m["top_level_count"] if m else int(st.get("kids_count") or 0)
+    points = m["points"] if m else int(st.get("latest_score", st.get("score", 0)) or 0)
+    comments = m["comments"] if m else int(st.get("latest_descendants", st.get("descendants", 0)) or 0)
+    kids_count = m["top_level_count"] if m else int(st.get("latest_top_kids_count", st.get("kids_count", 0)) or 0)
     url = st.get("url") or f"https://news.ycombinator.com/item?id={sid}"
 
     entry = {
         "id": sid,
         "title": st.get("title") or "(untitled)",
         "url": url,
-        "domain": _domain_of(st.get("url"), sid),
+        "domain": _domain_of(st.get("url")),
         "hn_url": f"https://news.ycombinator.com/item?id={sid}",
         "by": st.get("by") or "",
         "type": st.get("type") or "story",
@@ -84,6 +86,8 @@ def _make_entry(st: dict, m: dict | None, top_rank_map: dict[int, int], matcher:
         "topstories_rank": top_rank_map.get(sid),
         "deleted": bool(st.get("deleted", False)),
         "dead": bool(st.get("dead", False)),
+        "in_tracking_pool": bool(st.get("in_tracking_pool", False)),
+        "tracking_exit_reason": st.get("tracking_exit_reason"),
         "has_comments_data": False,
     }
     if m:
@@ -95,17 +99,18 @@ def _make_entry(st: dict, m: dict | None, top_rank_map: dict[int, int], matcher:
     return entry
 
 
-def compute_daily_doc_for_date(date_str: str, store: Store, all_stories: dict[str, dict], matcher: CategoryMatcher, computed_at: int) -> dict:
+def _compact_entry_for_index(e: dict) -> dict:
+    """Lighter index entry: keeps flat fields used for sorting/filtering, omits nested windows duplicates."""
+    return {k: v for k, v in e.items() if k not in ("windows", "points_windows")}
+
+
+def compute_daily_doc_for_date(date_str: str, data_store: DataRepoStore, all_stories: dict[str, dict], matcher: CategoryMatcher, computed_at: int) -> dict:
     day_start = int(dt.datetime.fromisoformat(date_str).replace(tzinfo=dt.timezone.utc).timestamp())
     day_end = day_start + 86399
-    snap_map = store.load_snapshots_for_range(day_start, day_end)
+    snap_map = data_store.load_snapshots_for_range(day_start, day_end)
 
     observed = 0
-    points_sum = 0
-    comments_sum = 0
-    points_delta_sum = 0
-    comments_delta_sum = 0
-    delta_covered = 0
+    points_sum = comments_sum = points_delta_sum = comments_delta_sum = delta_covered = 0
     cat_acc: dict[str, dict] = {}
 
     def _cat_slot(cid: str):
@@ -116,8 +121,7 @@ def compute_daily_doc_for_date(date_str: str, store: Store, all_stories: dict[st
         if not pts_today:
             continue
         observed += 1
-        last = pts_today[-1]
-        first = pts_today[0]
+        last, first = pts_today[-1], pts_today[0]
         points_sum += int(last[1])
         comments_sum += int(last[2])
         has_delta = len(pts_today) >= 2
@@ -127,8 +131,7 @@ def compute_daily_doc_for_date(date_str: str, store: Store, all_stories: dict[st
             comments_delta_sum += int(last[2] - first[2])
 
         st = all_stories.get(sid_s, {})
-        cats = st.get("categories") or ["other"]
-        for cid in cats:
+        for cid in (st.get("categories") or ["other"]):
             slot = _cat_slot(cid)
             slot["story_count"] += 1
             slot["points_sum"] += int(last[1])
@@ -145,19 +148,17 @@ def compute_daily_doc_for_date(date_str: str, store: Store, all_stories: dict[st
     for cid, slot in cat_acc.items():
         n = slot["story_count"]
         cat_out[cid] = {
-            "story_count": n,
-            "points_sum": slot["points_sum"],
-            "comments_sum": slot["comments_sum"],
+            "story_count": n, "points_sum": slot["points_sum"], "comments_sum": slot["comments_sum"],
             "avg_points": round(slot["points_sum"] / n, 2) if n else 0,
             "avg_comments": round(slot["comments_sum"] / n, 2) if n else 0,
             "comments_delta_sum": slot["comments_delta_sum"],
         }
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "date": date_str,
         "computed_at": computed_at,
-        "source": f"data/snapshots/{date_str}.json",
+        "source": f"hn-pulse-data/snapshots/{date_str}",
         "story_count": observed,
         "new_story_count": new_story_count,
         "points_sum": points_sum,
@@ -169,7 +170,7 @@ def compute_daily_doc_for_date(date_str: str, store: Store, all_stories: dict[st
     }
 
 
-def _related_local(target: dict, candidates: list[dict], limit: int = 6) -> list[dict]:
+def compute_related_local_entry(target: dict, candidates: list[dict], limit: int = 6) -> list[dict]:
     t_cats = {c for c in target["categories"] if c != "other"}
     t_words = _title_tokens(target["title"])
     scored = []
@@ -187,19 +188,29 @@ def _related_local(target: dict, candidates: list[dict], limit: int = 6) -> list
                 reasons.append("共同关键词: " + ", ".join(sorted(shared_words)[:3]))
             scored.append((score, c["points"], c, "；".join(reasons)))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    out = []
-    for score, _, c, reason in scored[:limit]:
-        out.append({
-            "id": c["id"],
-            "title": c["title"],
-            "url": c["url"],
-            "hn_url": c["hn_url"],
-            "points": c["points"],
-            "comments": c["comments"],
-            "created_at": c["created_at"],
-            "source": "local",
-            "reason": reason,
-        })
+    return [{
+        "id": c["id"], "title": c["title"], "url": c["url"], "hn_url": c["hn_url"],
+        "points": c["points"], "comments": c["comments"], "created_at": c["created_at"],
+        "source": "local", "reason": reason,
+    } for _, _, c, reason in scored[:limit]]
+
+
+def _compact_board_snapshot(boards: dict, top_n: int) -> dict:
+    def _slim(e: dict) -> dict:
+        return {
+            "id": e["id"], "title": e["title"], "points": e["points"], "comments": e["comments"],
+            "comment_growth_1h": e.get("comment_growth_1h"), "comment_growth_6h": e.get("comment_growth_6h"),
+            "comment_growth_24h": e.get("comment_growth_24h"), "points_growth_6h": e.get("points_growth_6h"),
+            "comments_per_point": e.get("comments_per_point"), "created_at": e.get("created_at"),
+            "categories": e.get("categories", []), "hn_url": e.get("hn_url"), "url": e.get("url"),
+        }
+
+    out = {}
+    for k, v in boards.items():
+        if isinstance(v, list):
+            out[k] = [_slim(x) for x in v[:top_n]]
+        elif isinstance(v, dict):
+            out[k] = {kk: [_slim(x) for x in vv[:top_n]] for kk, vv in v.items()}
     return out
 
 
@@ -209,45 +220,50 @@ def run_analytics(
     matcher: CategoryMatcher | None = None,
     online_algolia: bool = False,
     write_draw: bool = False,
+    data_store: DataRepoStore | None = None,
+    main_latest_dir: Path | None = None,
+    policy: dict | None = None,
+    mode: str | None = None,
+    write_to_public: bool = True,
 ) -> dict:
+    policy = policy or load_data_policy()
     store = store or Store()
+    data_store = data_store or DataRepoStore(Path(store.data_dir) / "_local_data_repo", policy)
     cfg = cfg or load_collector_config()
     matcher = matcher or CategoryMatcher()
 
+    latest_dir = Path(main_latest_dir) if main_latest_dir else (store.data_dir.parent / "data" / "latest" if (store.data_dir.name == "data") else store.data_dir / "latest")
+    latest_dir.mkdir(parents=True, exist_ok=True)
+
     state = store.load_state()
-    all_stories = store.load_all_stories()
+    all_stories = data_store.load_all_articles()
     now_wall = int(time.time())
     ref_ts = int(state.get("last_success_at") or max((s.get("last_seen_at") or 0) for s in all_stories.values()) or now_wall)
 
     top_ids = [int(x) for x in (state.get("topstories_ids") or [])]
     top_rank_map = {sid: idx + 1 for idx, sid in enumerate(top_ids)}
 
-    active_ids_raw = state.get("last_run_story_ids") or []
-    active_id_set = {str(x) for x in active_ids_raw if str(x) in all_stories}
+    pool_path = store.meta_dir / "tracking-pool.json"
+    pool_doc = read_json(pool_path, {}) or {}
+    pool_members = pool_doc.get("members") or {}
+    active_id_set = {str(k) for k in pool_members.keys() if str(k) in all_stories}
     if not active_id_set:
-        cutoff = ref_ts - 6 * 3600
-        active_id_set = {sid for sid, s in all_stories.items() if (s.get("last_seen_at") or 0) >= cutoff}
+        active_id_set = {str(x) for x in (state.get("last_run_story_ids") or []) if str(x) in all_stories}
 
-    series_map = store.load_snapshots_for_range(ref_ts - 36 * 3600, ref_ts + 3600)
+    lookback_h = policy["snapshots"]["window_lookback_hours"]
+    series_map = data_store.load_snapshots_for_range(ref_ts - lookback_h * 3600, ref_ts + 3600)
+
+    cov_cache = read_json(store.meta_dir / "comment-coverage.json", {}) or {}
     active_entries = []
-    all_entries = []
-    for sid_s, st in all_stories.items():
-        in_active = sid_s in active_id_set
-        series = series_map.get(sid_s, []) if in_active else []
-        m = compute_story_metrics(st, series, cfg) if in_active else None
-        entry = _make_entry(st, m, top_rank_map, matcher)
-        all_entries.append(entry)
-        if in_active:
-            active_entries.append(entry)
+    for sid_s in sorted(active_id_set, key=int):
+        st = all_stories[sid_s]
+        m = compute_story_metrics(st, series_map.get(sid_s, []), cfg)
+        e = _make_entry(st, m, top_rank_map, matcher)
+        e["has_comments_data"] = sid_s in cov_cache
+        active_entries.append(e)
 
-    entries_by_id = {e["id"]: e for e in all_entries}
-    comments_dir_root = store.comments_dir
-    has_comments_ids = set()
-    for p in comments_dir_root.glob("*.json") if comments_dir_root.exists() else []:
-        doc = read_json(p, {}) or {}
-        has_comments_ids.update(int(k) for k in (doc.get("stories") or {}).keys())
-    for e in active_entries + all_entries:
-        e["has_comments_data"] = e["id"] in has_comments_ids
+    active_id_int_set = {e["id"] for e in active_entries}
+    active_entries.sort(key=lambda e: (e["topstories_rank"] if e["topstories_rank"] is not None else 10**9))
 
     def _sort_key_growth(key, w):
         def f(e):
@@ -261,8 +277,7 @@ def run_analytics(
         key=lambda e: (
             0 if e["topstories_rank"] is not None else 1,
             e["topstories_rank"] if e["topstories_rank"] is not None else 10**9,
-            -e["points"],
-            -e["comments"],
+            -e["points"], -e["comments"],
         ),
     )[:50]
     boards["most_commented"] = sorted(active_entries, key=lambda e: (e["comments"], e["points"]), reverse=True)[:50]
@@ -271,10 +286,8 @@ def run_analytics(
     points_growth_boards = {}
     growth_coverage = {}
     for w in (1, 6, 24):
-        c_ranked = sorted(active_entries, key=_sort_key_growth("comment_growth", w), reverse=True)
-        c_valid = [e for e in c_ranked if e[f"comment_growth_{w}h"] is not None]
-        p_ranked = sorted(active_entries, key=_sort_key_growth("points_growth", w), reverse=True)
-        p_valid = [e for e in p_ranked if e[f"points_growth_{w}h"] is not None]
+        c_valid = [e for e in sorted(active_entries, key=_sort_key_growth("comment_growth", w), reverse=True) if e[f"comment_growth_{w}h"] is not None]
+        p_valid = [e for e in sorted(active_entries, key=_sort_key_growth("points_growth", w), reverse=True) if e[f"points_growth_{w}h"] is not None]
         comment_growth_boards[f"{w}h"] = c_valid[:30]
         points_growth_boards[f"{w}h"] = p_valid[:30]
         growth_coverage[f"{w}h"] = {"eligible": len(c_valid), "insufficient": len(active_entries) - len(c_valid), "total": len(active_entries)}
@@ -302,18 +315,11 @@ def run_analytics(
         g6_vals = [e["comment_growth_6h"] for e in sub if e["comment_growth_6h"] is not None]
         heating_n = sum(1 for e in sub if e["comment_growth_6h"] is not None and e["comment_growth_6h"] >= cfg.get("heating_comment_delta_6h", 20))
         cat_stats.append({
-            "id": cid,
-            "name": matcher.names.get(cid, cid),
-            "description": matcher.descriptions.get(cid, ""),
-            "story_count": n,
-            "points_sum": p_sum,
-            "comments_sum": c_sum,
-            "avg_points": round(p_sum / n, 2) if n else 0,
-            "avg_comments": round(c_sum / n, 2) if n else 0,
-            "comment_growth_6h_sum": sum(g6_vals) if g6_vals else None,
-            "comment_growth_6h_coverage": len(g6_vals),
-            "comment_growth_24h_sum": sum(g24_vals) if g24_vals else None,
-            "comment_growth_24h_coverage": len(g24_vals),
+            "id": cid, "name": matcher.names.get(cid, cid), "description": matcher.descriptions.get(cid, ""),
+            "story_count": n, "points_sum": p_sum, "comments_sum": c_sum,
+            "avg_points": round(p_sum / n, 2) if n else 0, "avg_comments": round(c_sum / n, 2) if n else 0,
+            "comment_growth_6h_sum": sum(g6_vals) if g6_vals else None, "comment_growth_6h_coverage": len(g6_vals),
+            "comment_growth_24h_sum": sum(g24_vals) if g24_vals else None, "comment_growth_24h_coverage": len(g24_vals),
             "heating_stories_count": heating_n if g6_vals else None,
         })
 
@@ -334,8 +340,10 @@ def run_analytics(
         "heating_category_count": heating_cat_count,
         "heating_threshold_6h": cfg.get("heating_comment_delta_6h", 20),
         "six_h_window_ready": six_h_ready,
+        "tracking_pool_cap": policy["tracking_pool"]["max_size"],
     }
 
+    # Daily stats -> data repo daily/YYYY/MM.json (long-term)
     recent_dates = []
     cur_d = today_str
     for _ in range(7):
@@ -343,14 +351,21 @@ def run_analytics(
         cur_d = shift_date_str(cur_d, -1)
     recent_dates.sort()
 
-    daily_docs = {}
+    computed_daily = {}
     for d in recent_dates:
-        doc = compute_daily_doc_for_date(d, store, all_stories, matcher, now_wall)
+        doc = compute_daily_doc_for_date(d, data_store, all_stories, matcher, now_wall)
         if doc["story_count"] > 0:
-            store.save_daily_analytics(d, doc)
-            daily_docs[d] = doc
+            computed_daily[d] = doc
+    if computed_daily:
+        data_store.save_daily_stats(computed_daily)
 
-    trend_dates = list(daily_docs.keys())
+    # Merge with any historical daily stats already archived in data repo (e.g. migrated days)
+    archived = data_store.load_daily_stats(recent_dates[0], recent_dates[-1])
+    daily_docs = {d: v for d, v in archived.items() if v.get("story_count", 0) > 0}
+    for d, v in computed_daily.items():
+        daily_docs[d] = v
+
+    trend_dates = sorted(daily_docs.keys())[-7:]
     trends_7d = {
         "dates": trend_dates,
         "target_days": 7,
@@ -383,6 +398,7 @@ def run_analytics(
         "last_mode": state.get("last_mode"),
         "collect_summary": state.get("last_collect_summary"),
         "active_pool_size": len(active_entries),
+        "tracking_pool_max": policy["tracking_pool"]["max_size"],
         "max_observed_span_hours": round(max_observed_span_h, 2),
         "growth_coverage": growth_coverage,
         "rules": {
@@ -394,23 +410,21 @@ def run_analytics(
             "sustained_min_comment_delta": cfg["sustained_min_comment_delta"],
             "sustained_min_points_delta": cfg["sustained_min_points_delta"],
             "heating_comment_delta_6h": cfg.get("heating_comment_delta_6h", 20),
-            "max_comment_depth": cfg["max_comment_depth"],
-            "max_comments_per_story": cfg["max_comments_per_story"],
+            "max_comment_depth": policy["comments"]["max_depth"],
+            "max_comments_per_story": policy["comments"]["max_per_story"],
         },
         "sustained_max_windows_observed": max_win_obs,
         "categories_catalog": [{"id": c["id"], "name": matcher.names[c["id"]], "description": matcher.descriptions[c["id"]]} for c in matcher.categories] + [{"id": matcher.other_id, "name": matcher.names[matcher.other_id], "description": matcher.descriptions[matcher.other_id]}],
     }
 
-    algolia_client = RelatedHistoryClient(store, cfg, online=online_algolia)
+    # Draw SVGs stored in main repo latest display dir (served by GitHub Pages)
+    stored_draw_dir = latest_dir / "draw"
+    draw_manifest_path = latest_dir / "draw_manifest.json"
     top_story_curves = []
     for e in boards["most_commented"][:2]:
         ser = series_map.get(str(e["id"]), [])
         if len(ser) >= 2:
             top_story_curves.append(({"id": e["id"], "title": e["title"]}, ser))
-
-    draw_manifest = []
-    stored_draw_dir = store.analytics_dir / "draw"
-    draw_manifest_path = store.analytics_dir / "draw_manifest.json"
     if write_draw:
         try:
             draw_manifest = generate_draw_charts(
@@ -419,16 +433,10 @@ def run_analytics(
             )
             atomic_write_json(draw_manifest_path, draw_manifest)
         except Exception as e:
-            logger.warning("draw chart generation failed, continuing without Draw SVG: %s", e)
+            logger.warning("draw chart generation failed: %s", e)
             draw_manifest = read_json(draw_manifest_path, []) or []
     else:
         draw_manifest = read_json(draw_manifest_path, []) or []
-
-    if draw_manifest:
-        public_draw = PUBLIC_DATA_DIR / "draw"
-        public_draw.mkdir(parents=True, exist_ok=True)
-        for svg_path in stored_draw_dir.glob("*.svg") if stored_draw_dir.exists() else []:
-            shutil.copy2(svg_path, public_draw / svg_path.name)
 
     scatter_points = [{"id": e["id"], "points": e["points"], "comments": e["comments"]} for e in active_entries]
     dashboard = {
@@ -452,91 +460,138 @@ def run_analytics(
         },
     }
 
-    store.analytics_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(store.analytics_dir / "latest.json", {**dashboard, "all_active_entries": active_entries})
-
-    PUBLIC_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(PUBLIC_DATA_DIR / "dashboard.json", dashboard)
-    atomic_write_json(PUBLIC_DATA_DIR / "stories-index.json", {
+    # Write lightweight main repo latest display data (committed)
+    atomic_write_json(latest_dir / "dashboard.json", dashboard)
+    atomic_write_json(latest_dir / "stories-index.json", {
         "schema_version": 1,
         "generated_at": now_wall,
         "categories": meta_block["categories_catalog"],
-        "stories": active_entries,
+        "stories": [_compact_entry_for_index(e) for e in active_entries],
     })
+    history_config = {
+        "schema_version": 1,
+        "base_url": policy["data_repo"]["raw_base_url"],
+        "repo": f"{policy['data_repo']['owner']}/{policy['data_repo']['name']}",
+        "branch": policy["data_repo"]["branch"],
+        "manifest_path": "manifest/index.json",
+        "retention_days": {
+            "comments": policy["comments"]["retention_days"],
+            "snapshots": policy["snapshots"]["retention_days"],
+            "daily_rankings": policy["rankings"]["daily_data_repo_retention_days"],
+        },
+        "generated_at": now_wall,
+    }
+    atomic_write_json(latest_dir / "history-config.json", history_config)
 
-    _write_story_bundles(
-        store, cfg, boards, active_entries, all_entries, series_map,
-        algolia_client, online_algolia, draw_manifest,
-    )
+    # Data repo index/meta info in main repo data/meta/data-repo.json
+    root_manifest = read_json(data_store._abs("manifest/index.json"), {}) or {}
+    data_repo_meta = {
+        "schema_version": 1,
+        "repo": history_config["repo"],
+        "branch": history_config["branch"],
+        "raw_base_url": history_config["base_url"],
+        "manifest_path": "manifest/index.json",
+        "updated_at": now_wall,
+        "date_ranges": root_manifest.get("date_ranges"),
+        "counts": root_manifest.get("counts"),
+        "data_repo_commit_sha": state.get("data_repo_commit_sha"),
+    }
+    atomic_write_json(store.meta_dir / "data-repo.json", data_repo_meta)
+
+    # Hourly rankings in main repo data/recent/hourly-rankings (7 days retention)
+    recent_rank_dir = store.data_dir / "recent" / "hourly-rankings"
+    recent_rank_dir.mkdir(parents=True, exist_ok=True)
+    for p_old in recent_rank_dir.glob("*.json"):
+        if p_old.stem < shift_date_str(today_str, -policy["rankings"]["hourly_main_repo_retention_days"]):
+            p_old.unlink()
+    hr_file = recent_rank_dir / f"{today_str}.json"
+    hr_doc = read_json(hr_file, None) or {"schema_version": 1, "date": today_str, "snapshots": []}
+    hour_ts = (now_wall // 3600) * 3600
+    hr_doc["snapshots"] = [s for s in hr_doc.get("snapshots", []) if int(s.get("ts", 0)) != hour_ts]
+    hr_doc["snapshots"].append({
+        "ts": now_wall,
+        "boards": _compact_board_snapshot(boards, policy["rankings"]["hourly_archive_top_n"]),
+    })
+    hr_doc["snapshots"].sort(key=lambda x: x["ts"])
+    atomic_write_json(hr_file, hr_doc)
+
+    # Daily rankings archive in data repo (180 days retention)
+    if mode == "daily" or data_store.load_daily_ranking(today_str) is None:
+        data_store.save_daily_ranking(
+            today_str, _compact_board_snapshot(boards, policy["rankings"]["daily_archive_top_n"]), now_wall
+        )
+
+    # Update article-history rollups with full entries + Algolia related_external cache (data repo)
+    algolia_client = RelatedHistoryClient(store, cfg, online=online_algolia)
+    algolia_budget = cfg.get("algolia_related_max_stories", 60)
+    related_external_map: dict[int, list] = {}
+    for idx, e in enumerate(boards["composite"][:max(algolia_budget, 120)]):
+        if idx < algolia_budget or not online_algolia:
+            rel = algolia_client.get(e["id"], e["title"], limit=5)
+            if rel:
+                related_external_map[e["id"]] = rel
     algolia_client.flush()
-    logger.info("analytics complete: active=%d, draw=%d, categories=%d", len(active_entries), len(draw_manifest), len(cat_stats))
+
+    cs_map = {}
+    for sid_s in active_id_set:
+        cc = cov_cache.get(sid_s)
+        if cc:
+            cs_map[sid_s] = {
+                "latest_fetched_at": cc.get("latest_fetched_at"), "status": cc.get("status"),
+                "story_descendants": cc.get("story_descendants"), "stored_total": cc.get("stored_total"),
+                "coverage_ratio": cc.get("coverage_ratio"), "truncated": cc.get("truncated"), "top_kids": cc.get("top_kids") or [],
+            }
+    metrics_by_id = {str(e["id"]): e for e in active_entries}
+    data_store.upsert_article_histories(
+        sorted(active_id_set, key=int), now_wall,
+        metrics_by_id=metrics_by_id, related_external_map=related_external_map, comment_summary_map=cs_map or None,
+    )
+    data_store.update_manifest(updated_by="analytics")
+
+    if write_to_public:
+        export_public_data(store=store, latest_dir=latest_dir)
+
+    logger.info("analytics complete: active=%d, draw=%d, pool_cap=%d", len(active_entries), len(draw_manifest), policy["tracking_pool"]["max_size"])
     return dashboard
 
 
-def _write_story_bundles(store, cfg, boards, active_entries, all_entries, series_map, algolia_client, online_algolia, draw_manifest) -> None:
-    stories_out = PUBLIC_DATA_DIR / "stories"
-    stories_out.mkdir(parents=True, exist_ok=True)
-    for old in stories_out.glob("*.json"):
-        old.unlink()
+def export_public_data(store: Store | None = None, latest_dir: Path | None = None) -> dict:
+    """Pure offline build export from main repo committed data/latest/ to public/data/."""
+    store = store or Store()
+    latest_dir = Path(latest_dir) if latest_dir else MAIN_LATEST_DIR
+    dash_path = latest_dir / "dashboard.json"
+    idx_path = latest_dir / "stories-index.json"
+    if not dash_path.exists() or not idx_path.exists():
+        raise FileNotFoundError(f"main repo lightweight latest data missing in {latest_dir}; run collect/daily first")
 
-    priority_ids: list[int] = []
-    seen = set()
+    PUBLIC_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # Clear stale heavy prebuilt story bundles from previous architecture
+    old_stories = PUBLIC_DATA_DIR / "stories"
+    if old_stories.exists():
+        shutil.rmtree(old_stories)
 
-    def _add_ids(entries):
-        for e in entries:
-            if e["id"] not in seen:
-                seen.add(e["id"])
-                priority_ids.append(e["id"])
+    for fname in ("dashboard.json", "stories-index.json", "history-config.json"):
+        src = latest_dir / fname
+        if src.exists():
+            shutil.copy2(src, PUBLIC_DATA_DIR / fname)
 
-    _add_ids(boards["composite"])
-    _add_ids(boards["most_commented"])
-    for w in ("1h", "6h", "24h"):
-        _add_ids(boards["comment_growth"][w])
-        _add_ids(boards["points_growth"][w])
-    _add_ids(boards["high_discussion"])
-    _add_ids(boards["sustained"])
-    _add_ids(sorted(active_entries, key=lambda e: (e["created_at"] or 0), reverse=True))
+    draw_src = latest_dir / "draw"
+    draw_dst = PUBLIC_DATA_DIR / "draw"
+    if draw_dst.exists():
+        shutil.rmtree(draw_dst)
+    if draw_src.exists():
+        shutil.copytree(draw_src, draw_dst)
 
-    max_n = cfg.get("detail_bundle_top_n", 400)
-    target_ids = priority_ids[:max_n]
-    draw_by_story = {}
-    for dm in draw_manifest:
-        if dm["id"].startswith("story-") and dm["id"].endswith("-curve"):
-            try:
-                sid_part = int(dm["id"][len("story-"):-len("-curve")])
-                draw_by_story[sid_part] = dm
-            except ValueError:
-                pass
+    res_report = store.meta_dir / "resource-report.json"
+    if res_report.exists():
+        shutil.copy2(res_report, PUBLIC_DATA_DIR / "resource-report.json")
 
-    algolia_budget = cfg.get("algolia_related_max_stories", 60)
-    written = 0
-    for sid in target_ids:
-        st_entry = next((e for e in all_entries if e["id"] == sid), None)
-        if not st_entry:
-            continue
-        ser = series_map.get(str(sid), [])
-        points_series = [[p[0], p[1], p[2]] for p in ser[-400:]]
-        comments_bundle = None
-        if st_entry.get("created_at"):
-            comments_bundle = store.load_comments_for_story(str(sid), int(st_entry["created_at"]))
-
-        related_local = _related_local(st_entry, all_entries, limit=6)
-        related_external = []
-        if online_algolia and algolia_budget > 0 and written < algolia_budget:
-            related_external = algolia_client.get(sid, st_entry["title"], limit=5)
-        elif not online_algolia:
-            related_external = algolia_client.get(sid, st_entry["title"], limit=5)
-
-        bundle = {
-            "schema_version": 1,
-            "story": st_entry,
-            "series": points_series,
-            "comments_bundle": comments_bundle,
-            "related_local": related_local,
-            "related_external": related_external,
-            "draw_chart": draw_by_story.get(sid),
-            "generated_at": int(time.time()),
-        }
-        atomic_write_json(stories_out / f"{sid}.json", bundle)
-        written += 1
-    logger.info("story detail bundles written: %d", written)
+    dash = read_json(dash_path, {}) or {}
+    idx = read_json(idx_path, {}) or {}
+    return {
+        "dashboard_bytes": (PUBLIC_DATA_DIR / "dashboard.json").stat().st_size,
+        "stories_index_bytes": (PUBLIC_DATA_DIR / "stories-index.json").stat().st_size,
+        "stories_count": len(idx.get("stories") or []),
+        "draw_svgs": len(list(draw_dst.glob("*.svg"))) if draw_dst.exists() else 0,
+        "draw_manifest_entries": len(dash.get("draw_manifest") or []),
+    }

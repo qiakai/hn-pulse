@@ -6,6 +6,7 @@ import { headerStatusHtml } from './ui';
 import { renderDashboardView } from './view_dashboard';
 import { renderStoryView } from './view_story';
 import { renderCategoriesIndexView, renderCategoryDetailView } from './view_category';
+import { renderHistoryView } from './view_history';
 
 const REPO_URL = 'https://github.com/qiakai/hn-pulse';
 
@@ -121,7 +122,7 @@ async function route(): Promise<void> {
   const root = document.getElementById('view')!;
   document.querySelectorAll('.nav a[data-route]').forEach((a) => {
     const r = (a as HTMLElement).dataset.route;
-    a.classList.toggle('active', (r === 'home' && hash === '#/') || (r === 'categories' && hash.startsWith('#/categor')));
+    a.classList.toggle('active', (r === 'home' && hash === '#/') || (r === 'categories' && hash.startsWith('#/categor')) || (r === 'history' && hash === '#/history'));
   });
 
   root.innerHTML = `<div class="card"><div class="muted">正在加载真实 HN 采集与分析数据…</div></div>`;
@@ -139,6 +140,8 @@ async function route(): Promise<void> {
     } else if (hash.startsWith('#/category/')) {
       const cid = decodeURIComponent(hash.slice('#/category/'.length).split('?')[0]);
       await renderCategoryDetailView(root, cid);
+    } else if (hash === '#/history') {
+      await renderHistoryView(root);
     } else if (hash === '#/about') {
       const dash = await loadDashboard();
       renderAboutView(root, renderAboutMetaBlock(dash));

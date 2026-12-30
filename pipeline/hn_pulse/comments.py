@@ -43,6 +43,8 @@ def fetch_comment_tree(
     queue: list[tuple[int, int, int]] = [(int(k), int(story_id), 0) for k in (story_kids or [])]
     truncated = False
     budget_exhausted = False
+    failed_count = 0
+    attempted_count = 0
 
     def _fetch_one(item_tuple):
         cid, parent_id, depth = item_tuple
@@ -93,6 +95,7 @@ def fetch_comment_tree(
                 break
             remaining = max_comments - len(fetched)
             batch = queue[:remaining]
+            attempted_count += len(batch)
             queue = queue[remaining:]
             if len(queue) > 0:
                 truncated = True
@@ -100,6 +103,7 @@ def fetch_comment_tree(
             for future in [pool.submit(_fetch_one, t) for t in batch]:
                 cid, depth, rec, failed = future.result()
                 if failed:
+                    failed_count += 1
                     truncated = True
                     continue
                 if rec is None:
@@ -143,6 +147,8 @@ def fetch_comment_tree(
         "ordered_comments": [fetched[k] for k in order],
         "truncated": truncated,
         "budget_exhausted": budget_exhausted,
+        "failed_count": failed_count,
+        "attempted_count": attempted_count,
     }
 
 

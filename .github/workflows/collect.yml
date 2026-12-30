@@ -22,36 +22,62 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout repository
+      - name: Verify data repository token is configured
+        env:
+          HN_DATA_REPO_TOKEN: ${{ secrets.HN_DATA_REPO_TOKEN }}
+        run: |
+          if [ -z "$HN_DATA_REPO_TOKEN" ]; then
+            echo "::error::Missing GitHub Secret HN_DATA_REPO_TOKEN on qiakai/hn-pulse (needed to write qiakai/hn-pulse-data)."
+            exit 1
+          fi
+          echo "Data repository credential secret is present."
+
+      - name: Checkout main repository
         uses: actions/checkout@v4
         with:
           ref: main
+
+      - name: Checkout data repository into .data-repo
+        uses: actions/checkout@v4
+        with:
+          repository: qiakai/hn-pulse-data
+          ref: main
+          token: ${{ secrets.HN_DATA_REPO_TOKEN }}
+          path: .data-repo
+          fetch-depth: 20
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Run hourly HN collection and analysis
+      - name: Run hourly HN collection and analytics into data repo
         run: |
-          python -m pipeline.hn_pulse.cli collect --min-snapshot-interval "${{ github.event_name == 'workflow_dispatch' && inputs.min_snapshot_interval || '900' }}"
+          python -m pipeline.hn_pulse.cli collect --data-repo-dir .data-repo --min-snapshot-interval "${{ github.event_name == 'workflow_dispatch' && inputs.min_snapshot_interval || '900' }}"
 
-      - name: Commit and push collected data
+      - name: Incrementally commit and push data repository first
+        run: |
+          bash scripts/commit-push-data-repo.sh .data-repo "data: hourly update $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Record synced data repo commit SHA in main repo metadata
+        run: |
+          python -m pipeline.hn_pulse.cli record-data-repo-head --data-repo-dir .data-repo
+
+      - name: Commit and push lightweight main repo data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/
           if git diff --cached --quiet; then
-            echo "No data changes; skipping commit."
+            echo "No lightweight main repo data changes; skipping commit."
             exit 0
           fi
-          git commit -m "data: hourly snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git commit -m "data(main): hourly latest dashboard and pool $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           for i in 1 2 3; do
             if git pull --rebase origin main && git push origin main; then
               exit 0
             fi
-            echo "push attempt $i failed, retrying after rebase..."
+            echo "main push attempt $i failed, retrying after rebase..."
             sleep 5
           done
-          echo "failed to push data after retries"
           exit 1

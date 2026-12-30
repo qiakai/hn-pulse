@@ -2,7 +2,7 @@ name: deploy
 
 on:
   workflow_run:
-    workflows: ["collect", "daily"]
+    workflows: ["collect", "daily", "cleanup"]
     types: [completed]
   push:
     branches: [main]
@@ -17,6 +17,7 @@ on:
       - 'pipeline/**'
       - 'config/**'
       - 'tests/**'
+      - 'scripts/**'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
@@ -57,10 +58,15 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Build site from committed real data
+      - name: Run HistoryDataProvider TypeScript tests
+        run: |
+          node_modules/.bin/esbuild tests_ts/history_provider.test.ts --bundle --platform=node --format=esm --outfile=/tmp/hp_test.mjs
+          node /tmp/hp_test.mjs
+
+      - name: Build site from committed lightweight latest data
         run: npm run build
 
-      - name: Verify build output and chart-leaderboard data consistency
+      - name: Verify build JSON, Draw SVG and consistency with leaderboards
         run: |
           python - <<'PY'
           import json
@@ -70,6 +76,8 @@ jobs:
           assert (dist / 'index.html').is_file(), 'dist/index.html missing'
           dash = json.loads((dist / 'data/dashboard.json').read_text(encoding='utf-8'))
           idx = json.loads((dist / 'data/stories-index.json').read_text(encoding='utf-8'))
+          hcfg = json.loads((dist / 'data/history-config.json').read_text(encoding='utf-8'))
+          assert 'hn-pulse-data' in hcfg['base_url'], f"unexpected history base_url {hcfg['base_url']}"
           assert dash['schema_version'] == 1
           idx_by_id = {s['id']: s for s in idx['stories']}
           for pt in dash['scatter_points']:
@@ -80,9 +88,20 @@ jobs:
               assert len(sub) == cat['story_count'], f"category count mismatch for {cat['id']}"
           for dm in dash['draw_manifest']:
               assert (dist / dm['file']).is_file(), f"missing Draw SVG {dm['file']}"
-          detail_count = len(list((dist / 'data/stories').glob('*.json')))
-          assert detail_count > 0, 'no story detail bundles'
-          print(f"Verified dist data: {len(idx['stories'])} active stories, {len(dash['draw_manifest'])} Draw SVGs, {detail_count} detail bundles")
+          assert not (dist / 'data/stories').exists(), 'legacy heavy story bundles should not be in dist'
+          print(f"Verified dist: {len(idx['stories'])} pool stories, {len(dash['draw_manifest'])} Draw SVGs, history base {hcfg['base_url']}")
+          PY
+
+      - name: Verify remote historical data repository manifest index
+        run: |
+          curl -fsSL --retry 4 --retry-all-errors --max-time 20 "https://raw.githubusercontent.com/qiakai/hn-pulse-data/main/manifest/index.json" -o /tmp/hn_data_manifest.json
+          python - <<'PY'
+          import json
+          m = json.load(open('/tmp/hn_data_manifest.json'))
+          assert m['schema_version'] == 2, m.get('schema_version')
+          assert m.get('counts', {}).get('article_indexed_stories', 0) > 0
+          assert m.get('date_ranges', {}).get('snapshots', {}).get('start_date')
+          print('Remote manifest verified: articles=', m['counts']['article_indexed_stories'], 'indexed files=', m['counts']['indexed_files'], 'date_ranges=', m['date_ranges'])
           PY
 
       - name: Configure GitHub Pages

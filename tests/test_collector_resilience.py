@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pipeline.hn_pulse.collector import CollectionFatalError, collect_stories
 from pipeline.hn_pulse.comments import fetch_comment_tree, merge_comment_bundle
+from pipeline.hn_pulse.data_repo import DataRepoStore
 from pipeline.hn_pulse.storage import Store
 
 
@@ -29,7 +30,8 @@ class FakeClient:
 class ResilienceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.store = Store(Path(self.tmp.name))
+        self.store = Store(Path(self.tmp.name) / "main-data")
+        self.data_store = DataRepoStore(Path(self.tmp.name) / "drepo")
         self.now = 1767250000
         self.items = {}
         for i in range(1, 31):
@@ -45,16 +47,16 @@ class ResilienceTest(unittest.TestCase):
 
     def test_fatal_outage_preserves_previous_data(self):
         ok_client = FakeClient(self.items)
-        collect_stories(mode="hourly", store=self.store, client=ok_client, t_now=self.now, enable_comments=False)
-        stories_before = self.store.load_all_stories()
-        snaps_before = self.store.load_snapshots_for_range(self.now - 10, self.now + 10)
+        collect_stories(mode="hourly", store=self.store, data_store=self.data_store, client=ok_client, t_now=self.now, enable_comments=False)
+        articles_before = self.data_store.load_all_articles()
+        snaps_before = self.data_store.load_all_snapshot_series()
 
         bad_client = FakeClient(self.items, fail_feeds=("topstories", "beststories", "newstories", "askstories", "showstories"))
         with self.assertRaises(CollectionFatalError):
-            collect_stories(mode="hourly", store=self.store, client=bad_client, t_now=self.now + 3600, enable_comments=False)
+            collect_stories(mode="hourly", store=self.store, data_store=self.data_store, client=bad_client, t_now=self.now + 3600, enable_comments=False)
 
-        self.assertEqual(self.store.load_all_stories(), stories_before)
-        self.assertEqual(self.store.load_snapshots_for_range(self.now - 10, self.now + 10), snaps_before)
+        self.assertEqual(self.data_store.load_all_articles(), articles_before)
+        self.assertEqual(self.data_store.load_all_snapshot_series(), snaps_before)
         state = self.store.load_state()
         self.assertEqual(state["last_run_status"], "failed")
         self.assertEqual(state["last_success_at"], self.now)
@@ -80,6 +82,7 @@ class ResilienceTest(unittest.TestCase):
         ids = [c["id"] for c in res["ordered_comments"]]
         self.assertEqual(ids, [10, 11, 13, 12])
         self.assertTrue(res["truncated"])
+        self.assertEqual(res["failed_count"], 0)
         self.assertEqual(res["ordered_comments"][2]["text"], "deep reply")
         deleted_node = [c for c in res["ordered_comments"] if c["id"] == 12][0]
         self.assertTrue(deleted_node["deleted"])

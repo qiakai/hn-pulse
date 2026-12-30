@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "description": "HN Pulse 统一数据范围、追踪池、评论抓取、保留期限与资源监控策略。所有生命周期规则只从这里读取。",
+  "data_repo": {
+    "owner": "qiakai",
+    "name": "hn-pulse-data",
+    "branch": "main",
+    "raw_base_url": "https://raw.githubusercontent.com/qiakai/hn-pulse-data/main",
+    "token_secret_name": "HN_DATA_REPO_TOKEN",
+    "env_token_name": "HN_DATA_REPO_TOKEN",
+    "env_dir_name": "HN_DATA_REPO_DIR",
+    "local_checkout_dir": ".data-repo"
+  },
+  "tracking_pool": {
+    "max_size": 600,
+    "inactivity_exit_hours": 48,
+    "recent_entry_max_age_hours": 24,
+    "high_potential_max_age_hours": 48,
+    "priority_weights": {
+      "official_top": 100,
+      "best_bonus": 25,
+      "recent_high_points": 35,
+      "comment_growth_6h": 0.5,
+      "comment_growth_1h": 1.0,
+      "sustained_active_window": 20,
+      "age_cohort_discussion_percentile": 40
+    },
+    "protected_min_slots_for_official": 200,
+    "min_score_for_inactive_keep": 15
+  },
+  "snapshots": {
+    "min_interval_sec": 900,
+    "retention_days": 180,
+    "main_repo_recent_days": 7,
+    "window_lookback_hours": 40
+  },
+  "comments": {
+    "max_per_story": 100,
+    "max_depth": 4,
+    "story_time_budget_sec": 45,
+    "max_stories_hourly": 40,
+    "max_stories_daily": 80,
+    "retention_days": 30,
+    "max_dates_per_story_fetch_on_client": 4,
+    "priority_weights": {
+      "comments_log": 8,
+      "points_log": 3,
+      "comment_growth_6h": 0.8,
+      "comment_growth_1h": 1.2,
+      "sustained_active_window": 6,
+      "recency_bonus_24h": 18,
+      "age_cohort_comment_percentile": 30,
+      "high_discussion_ratio_aux": 5,
+      "story_fetch_workers_per_tree": 8
+    },
+    "comment_fetch_outer_workers": 4
+  },
+  "rankings": {
+    "hourly_main_repo_retention_days": 7,
+    "daily_data_repo_retention_days": 180,
+    "hourly_archive_top_n": 20,
+    "daily_archive_top_n": 30
+  },
+  "long_term_retention": {
+    "articles_basic_info": null,
+    "daily_stats": null,
+    "article_index": null,
+    "comment_stats_summary": null
+  },
+  "resource_warnings": {
+    "main_repo_warn_mb": 200,
+    "data_repo_warn_mb": 500,
+    "data_repo_evaluate_mb": 1024
+  },
+  "growth_projection": {
+    "horizons_months": [
+      3,
+      6,
+      12
+    ]
+  },
+  "main_repo_recent_snapshots_retention_days": 7
+}
